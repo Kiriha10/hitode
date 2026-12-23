@@ -1,0 +1,6 @@
+{
+  "spec": ["WIN32-GDI-19", "WINE-UNIX-6"],
+  "exe": "font_resource_paths.exe",
+  "seconds": 30,
+  "outputs": ["font-resource-paths.bin"]
+}

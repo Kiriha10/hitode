@@ -404,6 +404,7 @@ The host owns text services under WINE-UNIX-6.
 
 **Rule**: Host font services MUST own font data, text layout, text composition, and DirectWrite glyphs. Wine's font module and FreeType paths MUST remain dormant. Every face MUST appear as TrueType to the guest.
 Native text drawing MUST accumulate clipped damage into the DIB driver's tracked bounds.
+Wine's gdi32 file-font wrappers MUST retain DOS-to-NT path conversion; the resulting NtGdi resource calls MUST use the host font frontend.
 **Verification**: Test
 
 Native font initialization fills win32u's ANSI, OEM and UTF-8 code page tables from the PEB, as Wine's does. It also updates `FontAssoc\Associated Charset` for the ANSI code page so DC font code pages match Windows.

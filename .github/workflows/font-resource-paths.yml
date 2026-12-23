@@ -1,0 +1,156 @@
+# Fork-only, manually rerunnable validation; never publishes a release.
+name: Font resource path test build
+
+on:
+  push:
+    branches: [fix/font-resource-paths]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: font-resource-paths-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUST_TOOLCHAIN: '1.99.1'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+
+jobs:
+  regression:
+    if: github.event.repository.fork
+    runs-on: macos-26
+    timeout-minutes: 120
+    env:
+      CARGO_BUILD_JOBS: '3'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install tools and the pinned Wine userland
+        run: |
+          test "$(uname -m)" = arm64
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component clippy,rustfmt --no-self-update
+          rustup default "$RUST_TOOLCHAIN"
+          brew install mingw-w64
+          python3 tools/release/fetch_wine.py target/wine-dist dist
+          echo "ADV_WINE_DIST=$GITHUB_WORKSPACE/target/wine-dist/wine11-sse-strip" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          key: font-resource-paths-macos
+      - name: Check repository invariants
+        run: |
+          cargo fmt --all --check
+          python3 tools/check.py
+      - name: Lint the changed crates
+        run: cargo clippy --locked -p adv-nt -p adv-runtime --lib --tests -- -D warnings
+      - name: Test native font ownership and Wine font wrappers
+        run: |
+          cargo test --locked -p adv-nt --lib native::fonts:: -- --nocapture
+          cargo test --locked -p adv-runtime --lib wine::fonts:: -- --nocapture
+          cargo test --locked -p adv-runtime --test wine_fonts -- --nocapture
+      - name: Run the regression on the fixed build
+        run: |
+          cargo build --locked -p adv-run
+          cp target/debug/adv-run "$RUNNER_TEMP/adv-run-font-fixed"
+          python3 tools/scenarios/run.py run --adv-run "$RUNNER_TEMP/adv-run-font-fixed" \
+            --wine "$ADV_WINE_DIST" --out "$RUNNER_TEMP/font-paths-fixed.json" font_resource_paths
+      - name: Confirm the new scenario fails on the unmodified base
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/font-path-base" 6efa05811a93859886c51578ad57e3899aa954ce
+          CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo build --locked -p adv-run \
+            --manifest-path "$RUNNER_TEMP/font-path-base/Cargo.toml"
+          if python3 tools/scenarios/run.py run --adv-run "$GITHUB_WORKSPACE/target/debug/adv-run" \
+            --wine "$ADV_WINE_DIST" --out "$RUNNER_TEMP/font-paths-base.json" font_resource_paths; then
+            echo 'The regression unexpectedly passed on the base build'
+            exit 1
+          fi
+          python3 -c 'import json, os; d=json.load(open(os.environ["RUNNER_TEMP"]+"/font-paths-base.json"))["font_resource_paths"]; assert d["stop"] == "guest_exit" and d["exit"] == 1, d'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: font-path-regression-results
+          path: ${{ runner.temp }}/font-paths-*.json
+          if-no-files-found: ignore
+
+  android:
+    if: github.event.repository.fork
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      CARGO_PROFILE_RELEASE_STRIP: symbols
+      # Install beside the official app; this is not an official signing key.
+      HITODE_ANDROID_ID_SUFFIX: fontfix
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install Rust and Android build tools
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-self-update
+          rustup default "$RUST_TOOLCHAIN"
+          rustup target add aarch64-linux-android
+          sudo apt-get update
+          sudo apt-get install -y libclang-dev
+          libclang=$(find /usr/lib -name 'libclang*.so*' -print -quit)
+          test -n "$libclang"
+          echo "LIBCLANG_PATH=$(dirname "$libclang")" >> "$GITHUB_ENV"
+          ndk=28.2.13676358
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$ndk" "build-tools;36.0.0" "platforms;android-36" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ndk" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$ndk" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          key: font-resource-paths-android-${{ hashFiles('tools/macos/ffmpeg.json') }}
+          workspaces: |
+            . -> target
+            apps/adv-launcher/src-tauri -> target
+      - name: Install packages and fetch pinned Wine
+        run: |
+          npm install --global "$(node --print "require('./apps/adv-launcher/package.json').packageManager")"
+          pnpm --dir apps/adv-launcher install --frozen-lockfile
+          python3 tools/release/fetch_wine.py "$RUNNER_TEMP/wine"
+          echo "ADV_WINE_DIST=$RUNNER_TEMP/wine/wine11-sse-strip" >> "$GITHUB_ENV"
+      - name: Build the ARM64 APK
+        run: |
+          python3 tools/macos/build.py --android
+          cd apps/adv-launcher
+          PATH="$GITHUB_WORKSPACE/target/android-ffmpeg/bin:$PATH" \
+            pnpm tauri android build --ci --apk --target aarch64
+      - name: Align, test-sign, and check the APK
+        run: |
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          mkdir -p "$RUNNER_TEMP/dist"
+          apk="$RUNNER_TEMP/dist/Hitode-font-paths-${GITHUB_SHA:0:8}-android-arm64-test.apk"
+          "$tools/zipalign" -f -P 16 4 \
+            apps/adv-launcher/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk \
+            "$RUNNER_TEMP/aligned.apk"
+          keytool -genkeypair -noprompt -keystore "$RUNNER_TEMP/test.p12" -storetype PKCS12 \
+            -storepass android -alias font-path-test -keyalg RSA -keysize 2048 -validity 365 \
+            -dname 'CN=Hitode Font Path Test'
+          "$tools/apksigner" sign --ks "$RUNNER_TEMP/test.p12" --ks-key-alias font-path-test \
+            --ks-pass pass:android --out "$apk" "$RUNNER_TEMP/aligned.apk"
+          "$tools/apksigner" verify "$apk"
+          "$tools/aapt" dump badging "$apk" | grep "package: name='org.hitode.launcher.fontfix'"
+          python3 tools/android/check-apk.py "$apk"
+          python3 tools/privacy/scan.py --artifacts "$apk"
+          sha256sum "$apk" > "$apk.sha256"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: hitode-font-paths-android-arm64-test
+          path: ${{ runner.temp }}/dist/
+          if-no-files-found: error
