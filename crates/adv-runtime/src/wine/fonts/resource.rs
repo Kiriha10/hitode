@@ -1,4 +1,5 @@
-//! Resource file names are guest VFS paths; the shared text owner registers a
+//! Wine gdi32 normalizes DOS file names before calling the native NtGdi resource
+//! backend. Resource names here are NT VFS paths; the shared text owner registers a
 //! private copy with visibility separate from memory-font registrations.
 //! A file added without `FR_PRIVATE` is the session's: every process of the
 //! session sees it, as every process of a Windows session does, until it is
@@ -66,79 +67,12 @@ pub(super) fn sync(fonts: &mut Fonts) {
     }
 }
 pub(super) fn register(registry: &mut Registry) {
-    for api in [
-        add_a_ABI,
-        add_w_ABI,
-        remove_a_ABI,
-        remove_w_ABI,
-        add_ex_a_ABI,
-        add_ex_w_ABI,
-        remove_ex_a_ABI,
-        remove_ex_w_ABI,
-        add_memory_ABI,
-        remove_memory_ABI,
-    ] {
+    for api in [add_memory_ABI, remove_memory_ABI] {
         registry.register(api);
     }
 }
-pub(super) fn ansi(env: &Env<'_>, path: AnsiStr) -> Option<String> {
-    let bytes = path.read(env.cpu, 32768).ok()?;
-    Some(env.ext.get::<Fonts>().codec.decode(&bytes))
-}
 pub(super) fn wide(env: &Env<'_>, path: WideStr) -> Option<String> {
     String::from_utf16(&path.read(env.cpu, 32768).ok()?).ok()
-}
-#[win32(gdi32, name = "AddFontResourceA", level = implement)]
-pub(super) fn add_a(env: &mut Env<'_>, path: AnsiStr) -> i32 {
-    ansi(env, path).map_or(0, |path| add(env, &path, 0))
-}
-#[win32(gdi32, name = "AddFontResourceW", level = implement)]
-pub(super) fn add_w(env: &mut Env<'_>, path: WideStr) -> i32 {
-    wide(env, path).map_or(0, |path| add(env, &path, 0))
-}
-#[win32(gdi32, name = "RemoveFontResourceA", level = implement)]
-pub(super) fn remove_a(env: &mut Env<'_>, path: AnsiStr) -> i32 {
-    ansi(env, path).map_or(0, |path| remove(env, &path, 0))
-}
-#[win32(gdi32, name = "RemoveFontResourceW", level = implement)]
-pub(super) fn remove_w(env: &mut Env<'_>, path: WideStr) -> i32 {
-    wide(env, path).map_or(0, |path| remove(env, &path, 0))
-}
-#[win32(gdi32, name = "AddFontResourceExA", level = implement)]
-pub(super) fn add_ex_a(
-    env: &mut Env<'_>,
-    path: AnsiStr,
-    flags: u32,
-    _reserved: GuestPtr<()>,
-) -> i32 {
-    ansi(env, path).map_or(0, |path| add(env, &path, flags))
-}
-#[win32(gdi32, name = "AddFontResourceExW", level = implement)]
-pub(super) fn add_ex_w(
-    env: &mut Env<'_>,
-    path: WideStr,
-    flags: u32,
-    _reserved: GuestPtr<()>,
-) -> i32 {
-    wide(env, path).map_or(0, |path| add(env, &path, flags))
-}
-#[win32(gdi32, name = "RemoveFontResourceExA", level = implement)]
-pub(super) fn remove_ex_a(
-    env: &mut Env<'_>,
-    path: AnsiStr,
-    flags: u32,
-    _reserved: GuestPtr<()>,
-) -> i32 {
-    ansi(env, path).map_or(0, |path| remove(env, &path, flags))
-}
-#[win32(gdi32, name = "RemoveFontResourceExW", level = implement)]
-pub(super) fn remove_ex_w(
-    env: &mut Env<'_>,
-    path: WideStr,
-    flags: u32,
-    _reserved: GuestPtr<()>,
-) -> i32 {
-    wide(env, path).map_or(0, |path| remove(env, &path, flags))
 }
 /// Memory fonts are private to the process and never enumerated
 /// (WIN32-GDI-15). Each call is one registration that its handle names.

@@ -59,14 +59,6 @@ bodies! {
     "win32u.so", Cdecl, 3, "NtGdiSetTextJustification";
     "win32u.so", Cdecl, 5, "DrawTextW";
     "gdi32.dll", Stdcall, 1, "EnableEUDC";
-    "gdi32.dll", Stdcall, 1, "AddFontResourceA";
-    "gdi32.dll", Stdcall, 1, "AddFontResourceW";
-    "gdi32.dll", Stdcall, 1, "RemoveFontResourceA";
-    "gdi32.dll", Stdcall, 1, "RemoveFontResourceW";
-    "gdi32.dll", Stdcall, 3, "AddFontResourceExA";
-    "gdi32.dll", Stdcall, 3, "AddFontResourceExW";
-    "gdi32.dll", Stdcall, 3, "RemoveFontResourceExA";
-    "gdi32.dll", Stdcall, 3, "RemoveFontResourceExW";
     "gdi32.dll", Stdcall, 4, "AddFontMemResourceEx";
     "gdi32.dll", Stdcall, 1, "RemoveFontMemResourceEx";
     "gdi32.dll", Stdcall, 4, "GetCharWidth32W";
@@ -132,6 +124,34 @@ mod tests {
         backend::{Guest, GuestExt, Prot},
     };
     use adv_machine::{Clock, Machine, RunResult, layout::PARK_ADDR};
+
+    // spec: WIN32-GDI-19, WINE-UNIX-6
+    #[test]
+    fn file_font_paths_are_normalized_by_wine_before_native_registration() {
+        for name in [
+            "AddFontResourceA",
+            "AddFontResourceW",
+            "RemoveFontResourceA",
+            "RemoveFontResourceW",
+            "AddFontResourceExA",
+            "AddFontResourceExW",
+            "RemoveFontResourceExA",
+            "RemoveFontResourceExW",
+        ] {
+            assert!(
+                !BODIES
+                    .iter()
+                    .any(|body| body.name == format!("gdi32.dll!{name}"))
+            );
+        }
+        for name in ["NtGdiAddFontResourceW", "NtGdiRemoveFontResourceW"] {
+            assert!(
+                BODIES
+                    .iter()
+                    .any(|body| body.name == format!("win32u.so!{name}"))
+            );
+        }
+    }
 
     // spec: WINE-UNIX-6, NAT-BODY-1
     #[test]
