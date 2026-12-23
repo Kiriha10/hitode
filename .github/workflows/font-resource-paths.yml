@@ -21,7 +21,7 @@ env:
 jobs:
   regression:
     if: github.event.repository.fork
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 120
     env:
       CARGO_BUILD_JOBS: '3'
@@ -116,6 +116,7 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
         with:
           key: font-resource-paths-android-${{ hashFiles('tools/macos/ffmpeg.json') }}
+          cache-on-failure: true
           workspaces: |
             . -> target
             apps/adv-launcher/src-tauri -> target
@@ -129,8 +130,15 @@ jobs:
         run: |
           python3 tools/macos/build.py --android
           cd apps/adv-launcher
-          PATH="$GITHUB_WORKSPACE/target/android-ffmpeg/bin:$PATH" \
-            pnpm tauri android build --ci --apk --target aarch64
+          for attempt in 1 2 3; do
+            if PATH="$GITHUB_WORKSPACE/target/android-ffmpeg/bin:$PATH" \
+              pnpm tauri android build --ci --apk --target aarch64; then
+              break
+            fi
+            if [[ "$attempt" == 3 ]]; then exit 1; fi
+            echo "Retrying Android packaging after a transient dependency failure"
+            sleep $((attempt * 30))
+          done
       - name: Align, test-sign, and check the APK
         run: |
           tools="$ANDROID_HOME/build-tools/36.0.0"
